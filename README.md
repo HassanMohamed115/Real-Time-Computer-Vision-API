@@ -1,0 +1,75 @@
+# Real-Time Computer Vision API
+
+Object detection over HTTP with YOLO11 and FastAPI.
+
+## Status
+
+- [x] Image detection endpoint
+- [ ] Video processing with background jobs
+- [ ] Live streaming over WebSocket
+- [ ] Prometheus and Grafana monitoring
+- [ ] Docker deployment
+- [ ] ONNX Runtime benchmarks
+
+## Setup
+
+Needs Python 3.12. The commands are for Windows PowerShell.
+
+```powershell
+py -V:3.12 -m venv .venv
+.venv\Scripts\python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+```
+
+The second command installs PyTorch with NVIDIA GPU support. Without an NVIDIA
+GPU, skip it; the third command then installs the default build.
+
+## Run
+
+```powershell
+.venv\Scripts\python -m uvicorn app.main:app
+```
+
+Open http://127.0.0.1:8000/docs to try the API in the browser. The first start
+downloads the YOLO11n weights (about 5 MB) into `models/`.
+
+## Endpoints
+
+### `POST /detect/image`
+
+Upload a JPEG, PNG, WebP or BMP as the form field `file`.
+
+| Query parameter | Default | Meaning |
+|---|---|---|
+| `confidence` | 0.25 | Drop detections scored below this |
+| `iou` | 0.7 | Overlap above which duplicate boxes are merged |
+| `output` | `json` | `json` for data, `image` for a JPEG with boxes drawn |
+
+```powershell
+curl.exe -F "file=@photo.jpg" "http://127.0.0.1:8000/detect/image?confidence=0.5"
+curl.exe -F "file=@photo.jpg" "http://127.0.0.1:8000/detect/image?output=image" -o annotated.jpg
+```
+
+Files that are too large return 413, and files that aren't a supported image return 415.
+
+### `GET /health`
+
+Returns the loaded model and the device it runs on.
+
+## Settings
+
+Set these as environment variables or in a `.env` file. See `.env.example` for
+the full list. `CV_DEVICE` accepts `auto`, `cpu` or `cuda:0`.
+
+## Tests
+
+```powershell
+.venv\Scripts\python -m pytest                  # everything
+.venv\Scripts\python -m pytest -m "not model"   # fast tests, no model needed
+.venv\Scripts\python -m ruff check .
+```
+
+## Licence note
+
+Ultralytics YOLO is licensed under AGPL-3.0. Closed-source commercial use needs
+a licence from Ultralytics.
