@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live object detection</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: light-dark(#f3f5f4, #121615);
+    --panel: light-dark(#ffffff, #1b211f);
+    --line: light-dark(#d5dbd8, #323b38);
+    --text: light-dark(#17201d, #e6ebe9);
+    --muted: light-dark(#5a6762, #98a5a0);
+    --accent: light-dark(#0b6b50, #4fd1a5);
+    --on-accent: light-dark(#ffffff, #0c1f18);
+    --alert: light-dark(#a4271c, #ff9d92);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    background: var(--page);
+    color: var(--text);
+    font: 16px/1.5 system-ui, sans-serif;
+  }
+  main {
+    max-width: 1160px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 280px;
+    gap: 24px;
+  }
+  header { grid-column: 1 / -1; }
+  h1 { margin: 0; font-size: 1.5rem; line-height: 1.2; }
+  h2 { margin: 0 0 8px; font-size: 1rem; }
+  header p { margin: 4px 0 0; color: var(--muted); }
+  a { color: var(--accent); }
+
+  .stage {
+    position: relative;
+    align-self: start;
+    background: #0b0e0d;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .stage video { display: block; width: 100%; min-height: 240px; }
+  .stage:not(.live) video { aspect-ratio: 4 / 3; }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .placeholder {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    padding: 24px;
+    text-align: center;
+    color: #b4c0bb;
+  }
+  .live .placeholder { display: none; }
+
+  .side { display: flex; flex-direction: column; gap: 24px; }
+  button {
+    width: 100%;
+    padding: 12px 16px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:disabled { opacity: .6; cursor: default; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  #message { margin: 8px 0 0; color: var(--muted); }
+  #message.alert { color: var(--alert); }
+
+  dl { margin: 0; border-top: 1px solid var(--line); }
+  dl div {
+    display: flex;
+    justify-content: space-between;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  dt { color: var(--muted); }
+  dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  label { display: flex; justify-content: space-between; }
+  output { font-weight: 600; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+
+  #objects { list-style: none; margin: 0; padding: 0; min-height: 8em; }
+  #objects li { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+  #objects .swatch { width: 12px; height: 12px; border-radius: 2px; }
+  #objects .count { margin-left: auto; font-variant-numeric: tabular-nums; }
+  #objects .none { color: var(--muted); }
+
+  @media (max-width: 800px) {
+    body { padding: 16px; }
+    main { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Live object detection</h1>
+    <p>Your camera's frames go to this server for detection and are not saved. <a href="/docs">API reference</a></p>
+  </header>
+
+  <div class="stage" id="stage">
+    <video id="video" autoplay muted playsinline aria-label="Camera view"></video>
+    <canvas id="overlay" aria-hidden="true"></canvas>
+    <div class="placeholder">Start the camera to see detections here.</div>
+  </div>
+
+  <div class="side">
+    <div>
+      <button id="toggle" type="button">Start camera</button>
+      <p id="message" role="status"></p>
+    </div>
+
+    <dl>
+      <div><dt>Detections per second</dt><dd id="fps">–</dd></div>
+      <div><dt>Delay</dt><dd id="delay">–</dd></div>
+      <div><dt>Model time</dt><dd id="model">–</dd></div>
+      <div><dt>Frames skipped</dt><dd id="skipped">–</dd></div>
+    </dl>
+
+    <div>
+      <label for="confidence">Minimum confidence <output id="confidence-value" for="confidence">50%</output></label>
+      <input id="confidence" type="range" min="25" max="95" step="5" value="50">
+    </div>
+
+    <section>
+      <h2>In view</h2>
+      <ul id="objects"><li class="none">Nothing yet</li></ul>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const video = $("video"), overlay = $("overlay"), slider = $("confidence");
+const SEND_WIDTH = 640;   // The model works at 640 pixels, so larger frames only cost bandwidth.
+const STATS_EVERY = 500;  // Milliseconds between updates of the numbers, so they stay readable.
+
+let session = null;  // Everything that belongs to one start-to-stop run.
+
+const color = (classId) => `hsl(${(classId * 94) % 360} 85% 65%)`;
+
+function say(text, isAlert = false) {
+  $("message").textContent = text;
+  $("message").classList.toggle("alert", isAlert);
+}
+
+async function start() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    say("The browser only allows the camera on localhost or over HTTPS.", true);
+    return;
+  }
+  $("toggle").disabled = true;
+  say("Waiting for the camera…");
+
+  let camera;
+  try {
+    camera = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 } } });
+  } catch (error) {
+    const reasons = {
+      NotAllowedError: "Camera access was blocked. Allow it in the browser, then start again.",
+      NotFoundError: "No camera was found.",
+      NotReadableError: "The camera is in use by another app. Close it, then start again.",
+    };
+    say(reasons[error.name] ?? `The camera could not start: ${error.message}`, true);
+    $("toggle").disabled = false;
+    return;
+  }
+
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  // Ask for everything above the slider's lowest value, then filter here, so
+  // moving the slider takes effect at once.
+  const socket = new WebSocket(`${scheme}://${location.host}/ws/stream?confidence=0.25`);
+  const current = session = {
+    camera, socket,
+    capture: document.createElement("canvas"),
+    encoding: false,
+    sent: 0,
+    sentAt: new Map(),   // Frame number -> when it was captured.
+    results: [],         // { at, delay, model } for the last second.
+    lastStats: 0,
+    latest: null,
+  };
+
+  camera.getVideoTracks()[0].addEventListener("ended", () => {
+    if (session === current) stop("The camera was disconnected.", true);
+  });
+  socket.addEventListener("open", () => {
+    if (session !== current) return;
+    video.srcObject = camera;
+    $("stage").classList.add("live");
+    $("toggle").textContent = "Stop camera";
+    $("toggle").disabled = false;
+    say("");
+    nextFrame(current);
+  });
+  socket.addEventListener("message", (event) => {
+    if (session === current) receive(current, JSON.parse(event.data));
+  });
+  socket.addEventListener("close", (event) => {
+    if (session !== current) return;
+    stop(event.code === 1013
+      ? "The server is already handling its maximum number of live streams. Try again later."
+      : "The connection to the server was lost. Start again to reconnect.", true);
+  });
+}
+
+function stop(text = "", isAlert = false) {
+  const { camera, socket } = session;
+  session = null;
+  socket.close();
+  camera.getTracks().forEach((track) => track.stop());
+  video.srcObject = null;
+  overlay.getContext("2d").clearRect(0, 0, overlay.width, overlay.height);
+  $("stage").classList.remove("live");
+  $("toggle").textContent = "Start camera";
+  $("toggle").disabled = false;
+  for (const id of ["fps", "delay", "model", "skipped"]) $(id).textContent = "–";
+  listObjects([]);
+  say(text, isAlert);
+}
+
+function nextFrame(current) {
+  const step = () => {
+    if (session !== current) return;
+    send(current);
+    nextFrame(current);
+  };
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(step);
+  else requestAnimationFrame(step);
+}
+
+function send(current) {
+  const { capture, socket } = current;
+  // Unsent data means the network is behind: skip this frame, or the delay grows.
+  if (current.encoding || socket.bufferedAmount > 0 || !video.videoWidth) return;
+
+  const scale = Math.min(1, SEND_WIDTH / video.videoWidth);
+  capture.width = Math.round(video.videoWidth * scale);
+  capture.height = Math.round(video.videoHeight * scale);
+  capture.getContext("2d").drawImage(video, 0, 0, capture.width, capture.height);
+
+  const capturedAt = performance.now();
+  current.encoding = true;
+  capture.toBlob((blob) => {
+    current.encoding = false;
+    if (session !== current || !blob || socket.readyState !== WebSocket.OPEN) return;
+    socket.send(blob);
+    current.sentAt.set(++current.sent, capturedAt);
+  }, "image/jpeg", 0.75);
+}
+
+function receive(current, reply) {
+  const now = performance.now();
+  const capturedAt = current.sentAt.get(reply.frame);
+  for (const number of current.sentAt.keys()) {
+    if (number > reply.frame) break;
+    current.sentAt.delete(number);
+  }
+  if (reply.type === "error") {
+    say(reply.detail, true);
+    return;
+  }
+
+  current.latest = reply;
+  current.results.push({ at: now, delay: now - capturedAt, model: reply.timings.inference_ms });
+  draw(current);
+  if (now - current.lastStats >= STATS_EVERY) {
+    current.lastStats = now;
+    showStats(current, now);
+  }
+}
+
+const visible = (reply) =>
+  reply.detections.filter((detection) => detection.confidence * 100 >= slider.value);
+
+function draw(current) {
+  const reply = current.latest;
+  const ratio = devicePixelRatio || 1;
+  const width = overlay.clientWidth, height = overlay.clientHeight;
+  if (overlay.width !== Math.round(width * ratio) || overlay.height !== Math.round(height * ratio)) {
+    overlay.width = Math.round(width * ratio);
+    overlay.height = Math.round(height * ratio);
+  }
+  const context = overlay.getContext("2d");
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  context.clearRect(0, 0, width, height);
+  context.font = "600 14px system-ui, sans-serif";
+  context.textBaseline = "top";
+  context.lineWidth = 2.5;
+
+  const scaleX = width / reply.image_width, scaleY = height / reply.image_height;
+  for (const { class_id, label, confidence, box } of visible(reply)) {
+    const x = box.x1 * scaleX, y = box.y1 * scaleY;
+    context.strokeStyle = context.fillStyle = color(class_id);
+    context.strokeRect(x, y, (box.x2 - box.x1) * scaleX, (box.y2 - box.y1) * scaleY);
+
+    const text = `${label} ${Math.round(confidence * 100)}%`;
+    const top = Math.max(0, y - 22);
+    const labelWidth = context.measureText(text).width + 12;
+    const left = Math.max(0, Math.min(x - 1, width - labelWidth));
+    context.fillRect(left, top, labelWidth, 22);
+    context.fillStyle = "#0b0e0d";
+    context.fillText(text, left + 6, top + 4);
+  }
+}
+
+function showStats(current, now) {
+  const recent = current.results = current.results.filter((result) => now - result.at <= 1000);
+  const average = (key) => recent.reduce((sum, result) => sum + result[key], 0) / recent.length;
+  $("fps").textContent = recent.length;
+  $("delay").textContent = `${Math.round(average("delay"))} ms`;
+  $("model").textContent = `${Math.round(average("model"))} ms`;
+  $("skipped").textContent = current.latest.dropped;
+  listObjects(visible(current.latest));
+}
+
+function listObjects(detections) {
+  const groups = new Map();
+  for (const { class_id, label } of detections) {
+    const group = groups.get(label) ?? { class_id, count: 0 };
+    group.count++;
+    groups.set(label, group);
+  }
+  const items = [...groups].map(([label, { class_id, count }]) => {
+    const item = document.createElement("li");
+    const swatch = document.createElement("span");
+    swatch.className = "swatch";
+    swatch.style.background = color(class_id);
+    const number = document.createElement("span");
+    number.className = "count";
+    number.textContent = count;
+    item.append(swatch, label, number);
+    return item;
+  });
+  if (!items.length) {
+    const none = document.createElement("li");
+    none.className = "none";
+    none.textContent = session ? "Nothing detected" : "Nothing yet";
+    items.push(none);
+  }
+  $("objects").replaceChildren(...items);
+}
+
+$("toggle").addEventListener("click", () => (session ? stop() : start()));
+slider.addEventListener("input", () => {
+  $("confidence-value").textContent = `${slider.value}%`;
+  if (session?.latest) {
+    draw(session);
+    listObjects(visible(session.latest));
+  }
+});
+</script>
+</body>
+</html>

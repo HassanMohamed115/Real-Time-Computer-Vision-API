@@ -37,6 +37,26 @@ class DetectionResponse(BaseModel):
     timings: Timings
 
 
+class StreamResult(BaseModel):
+    """What was found in one frame of a live stream."""
+
+    type: Literal["detections"] = "detections"
+    frame: int = Field(description="The frame's position in the stream, counting from 1.")
+    dropped: int = Field(description="Frames skipped so far because newer ones had arrived.")
+    image_width: int
+    image_height: int
+    detections: list[Detection]
+    timings: Timings
+
+
+class StreamError(BaseModel):
+    """A frame that could not be read. The stream stays open."""
+
+    type: Literal["error"] = "error"
+    frame: int
+    detail: str
+
+
 class VideoResult(BaseModel):
     url: str
     frames: int

@@ -6,7 +6,7 @@ Object detection over HTTP with YOLO11 and FastAPI.
 
 - [x] Image detection endpoint
 - [x] Video processing with background jobs
-- [ ] Live streaming over WebSocket
+- [x] Live streaming over WebSocket, with a webcam demo page
 - [ ] Prometheus and Grafana monitoring
 - [ ] Docker deployment
 - [ ] ONNX Runtime benchmarks
@@ -30,7 +30,8 @@ GPU, skip it; the third command then installs the default build.
 .venv\Scripts\python -m uvicorn app.main:app
 ```
 
-Open http://127.0.0.1:8000/docs to try the API in the browser. The first start
+Open http://127.0.0.1:8000 for the live webcam demo, or
+http://127.0.0.1:8000/docs to try the API in the browser. The first start
 downloads the YOLO11n weights (about 5 MB) into `models/`.
 
 ## Endpoints
@@ -74,6 +75,32 @@ uploads return 503. The default limits are 200 MB and 10 minutes per video.
 
 Jobs are kept in memory and finished videos in a temporary folder. Both are
 removed after an hour, or when the server stops.
+
+### `WS /ws/stream`
+
+Live detection. Send each frame as one binary message holding a JPEG, PNG,
+WebP or BMP. The query parameters `confidence` and `iou` work as above. The
+server answers in JSON:
+
+```json
+{
+  "type": "detections", "frame": 42, "dropped": 7,
+  "image_width": 640, "image_height": 480,
+  "detections": [{"class_id": 0, "label": "person", "confidence": 0.91,
+                  "box": {"x1": 12.0, "y1": 30.5, "x2": 310.2, "y2": 478.0}}],
+  "timings": {"preprocess_ms": 1.6, "inference_ms": 40.2, "postprocess_ms": 1.0}
+}
+```
+
+When frames arrive faster than the model can handle them, the server keeps only
+the newest and skips the rest, so the delay doesn't build up. `frame` says which
+frame the answer is for, and `dropped` counts the skipped ones. A frame that
+can't be read gets `{"type": "error", ...}` and the stream continues.
+
+Four streams can be open at once; more are closed with code 1013.
+
+Browsers only allow the camera on localhost or over HTTPS, so the demo page
+needs HTTPS when you open it from another device.
 
 ### `GET /health`
 

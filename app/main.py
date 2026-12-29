@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import tempfile
 from collections.abc import AsyncIterator
@@ -5,14 +6,17 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 
-from app.api import health, image, video
+from app.api import health, image, stream, video
 from app.config import get_settings
 from app.services.detector import Detector
 from app.services.jobs import JobManager
 from app.services.video_processor import VideoLimits
 
 logger = logging.getLogger("uvicorn.error")
+
+DEMO_PAGE = Path(__file__).parent.parent / "static" / "index.html"
 
 
 @asynccontextmanager
@@ -22,6 +26,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     detector = Detector(settings.model_path, settings.device, settings.image_size)
     detector.warm_up()
     app.state.detector = detector
+    app.state.stream_slots = asyncio.Semaphore(settings.max_streams)
     logger.info("Loaded %s on %s", detector.model_name, detector.device)
 
     # Jobs are lost on shutdown, so their files are deleted with them.
@@ -40,10 +45,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title="Real-Time Computer Vision API",
-    description="YOLO object detection over HTTP.",
+    description="YOLO object detection for images, videos and live streams.",
     version="0.1.0",
     lifespan=lifespan,
 )
 app.include_router(health.router)
 app.include_router(image.router)
 app.include_router(video.router)
+app.include_router(stream.router)
+
+
+@app.get("/", include_in_schema=False)
+def demo_page() -> FileResponse:
+    return FileResponse(DEMO_PAGE)

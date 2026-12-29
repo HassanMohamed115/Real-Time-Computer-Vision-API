@@ -14,17 +14,22 @@ from app.services.video_processor import VideoLimits
 
 
 class FakeDetector:
-    """Finds one person in every image. Clear `may_run` to hold it mid-prediction."""
+    """Finds one person in every image.
+
+    Clear `may_run` to hold it mid-prediction; `entered` tells when it got there.
+    """
 
     model_name = "fake.pt"
     device = "cpu"
 
     def __init__(self) -> None:
         self.calls: list[dict] = []
+        self.entered = threading.Event()
         self.may_run = threading.Event()
         self.may_run.set()
 
     def predict(self, image: np.ndarray, confidence: float, iou: float) -> Prediction:
+        self.entered.set()
         assert self.may_run.wait(timeout=30)
         self.calls.append({"image": image, "confidence": confidence, "iou": iou})
         return Prediction(

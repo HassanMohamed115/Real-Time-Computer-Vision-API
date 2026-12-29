@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     # How long a finished job and its video stay available.
     job_ttl_minutes: int = Field(default=60, ge=1)
 
+    # Live WebSocket streams open at the same time.
+    max_streams: int = Field(default=4, ge=1)
+
     @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024
