@@ -1,6 +1,5 @@
 """Live stream tests with a fake detector."""
 
-import asyncio
 import io
 import time
 
@@ -8,22 +7,11 @@ import pytest
 from PIL import Image
 from starlette.websockets import WebSocketDisconnect
 
-from app.api.dependencies import get_stream_slots
-from app.main import app
-
 
 def jpeg(size=(100, 50)) -> bytes:
     buffer = io.BytesIO()
     Image.new("RGB", size, "red").save(buffer, "JPEG")
     return buffer.getvalue()
-
-
-@pytest.fixture(autouse=True)
-def slots(client):
-    """Allow a single stream. `client` removes the override afterwards."""
-    semaphore = asyncio.Semaphore(1)
-    app.dependency_overrides[get_stream_slots] = lambda: semaphore
-    return semaphore
 
 
 def test_answers_each_frame(client):

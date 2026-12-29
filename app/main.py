@@ -5,9 +5,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.responses import FileResponse
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
+from app import metrics
 from app.api import health, image, stream, video
 from app.config import get_settings
 from app.services.detector import Detector
@@ -27,6 +29,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     detector.warm_up()
     app.state.detector = detector
     app.state.stream_slots = asyncio.Semaphore(settings.max_streams)
+    metrics.MODEL_INFO.labels(detector.model_name, detector.device).set(1)
     logger.info("Loaded %s on %s", detector.model_name, detector.device)
 
     # Jobs are lost on shutdown, so their files are deleted with them.
@@ -49,10 +52,16 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+app.add_middleware(metrics.HttpMetricsMiddleware)
 app.include_router(health.router)
 app.include_router(image.router)
 app.include_router(video.router)
 app.include_router(stream.router)
+
+
+@app.get("/metrics", include_in_schema=False)
+def prometheus_metrics() -> Response:
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get("/", include_in_schema=False)

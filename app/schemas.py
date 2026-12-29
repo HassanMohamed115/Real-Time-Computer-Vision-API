@@ -24,6 +24,7 @@ class Detection(BaseModel):
 class Timings(BaseModel):
     """Milliseconds spent in each stage of a prediction."""
 
+    wait_ms: float = Field(description="Waiting for the model to finish other images.")
     preprocess_ms: float
     inference_ms: float
     postprocess_ms: float

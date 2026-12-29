@@ -6,6 +6,7 @@ pydantic-settings==2.16.4
 opencv-python==5.1.0.95
 imageio-ffmpeg==0.8.2
 pillow==13.0.0
+prometheus-client==0.27.0
 numpy==2.6.0
 # Any build works; see the README for the NVIDIA GPU one.
 torch

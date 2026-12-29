@@ -3,6 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response, UploadFile, status
 
+from app import metrics
 from app.api.dependencies import DetectorDep, SettingsDep
 from app.schemas import DetectionResponse
 from app.services.images import (
@@ -64,6 +65,8 @@ def detect_image(
         confidence=settings.confidence if confidence is None else confidence,
         iou=settings.iou if iou is None else iou,
     )
+
+    metrics.record_prediction("image", prediction)
 
     if output is OutputFormat.IMAGE:
         annotated = draw_detections(image, prediction.detections)

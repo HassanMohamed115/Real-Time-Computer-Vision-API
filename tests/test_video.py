@@ -6,6 +6,7 @@ import time
 import cv2
 import imageio_ffmpeg
 import pytest
+from prometheus_client import REGISTRY
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 
@@ -201,3 +202,34 @@ def test_length_limit_applies_when_the_file_does_not_state_it(client, tmp_path):
     assert response.json()["frames_total"] is None
     job = wait_for(client, response.json()["job_id"], "completed", "failed")
     assert job["error"] == "Video is longer than 3 seconds."
+
+
+def test_jobs_are_measured(client, detector, video):
+    def read(name, **labels):
+        return REGISTRY.get_sample_value(name, labels)
+
+    def snapshot():
+        return (
+            read("cv_frames_processed_total", source="video"),
+            read("cv_video_jobs_total", status="completed"),
+            read("cv_video_jobs_total", status="failed"),
+            read("cv_videos_waiting"),
+        )
+
+    before = snapshot()
+    detector.may_run.clear()
+    first_id = submit(client, video).json()["job_id"]
+    wait_for(client, first_id, "processing")
+    second_id = submit(client, video).json()["job_id"]
+    assert snapshot()[3] - before[3] == 1
+
+    detector.may_run.set()
+    wait_for(client, first_id, "completed")
+    wait_for(client, second_id, "completed")
+    detector.predict = None  # Calling it raises an error.
+    wait_for(client, submit(client, video).json()["job_id"], "failed")
+
+    # The counters are updated just after the status, so give them a moment.
+    time.sleep(0.2)
+    change = [after - start for after, start in zip(snapshot(), before, strict=True)]
+    assert change == [20, 2, 1, 0]

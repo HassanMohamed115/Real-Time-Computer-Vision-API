@@ -1,10 +1,11 @@
+import asyncio
 import threading
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.dependencies import get_detector, get_jobs
+from app.api.dependencies import get_detector, get_jobs, get_stream_slots
 from app.config import Settings, get_settings
 from app.main import app
 from app.schemas import BoundingBox, Detection, Timings
@@ -41,7 +42,7 @@ class FakeDetector:
                     box=BoundingBox(x1=10, y1=10, x2=60, y2=40),
                 )
             ],
-            timings=Timings(preprocess_ms=1, inference_ms=2, postprocess_ms=3),
+            timings=Timings(wait_ms=0.5, preprocess_ms=1, inference_ms=2, postprocess_ms=3),
         )
 
 
@@ -70,10 +71,17 @@ def jobs(detector: FakeDetector, tmp_path):
 
 
 @pytest.fixture
-def client(detector: FakeDetector, settings: Settings, jobs: JobManager):
+def slots() -> asyncio.Semaphore:
+    """Allows a single live stream."""
+    return asyncio.Semaphore(1)
+
+
+@pytest.fixture
+def client(detector: FakeDetector, settings: Settings, jobs: JobManager, slots: asyncio.Semaphore):
     app.dependency_overrides[get_detector] = lambda: detector
     app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[get_jobs] = lambda: jobs
+    app.dependency_overrides[get_stream_slots] = lambda: slots
     # Not used as a context manager, so startup doesn't load the real model.
     yield TestClient(app)
     app.dependency_overrides.clear()

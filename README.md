@@ -7,7 +7,7 @@ Object detection over HTTP with YOLO11 and FastAPI.
 - [x] Image detection endpoint
 - [x] Video processing with background jobs
 - [x] Live streaming over WebSocket, with a webcam demo page
-- [ ] Prometheus and Grafana monitoring
+- [x] Prometheus and Grafana monitoring
 - [ ] Docker deployment
 - [ ] ONNX Runtime benchmarks
 
@@ -88,7 +88,7 @@ server answers in JSON:
   "image_width": 640, "image_height": 480,
   "detections": [{"class_id": 0, "label": "person", "confidence": 0.91,
                   "box": {"x1": 12.0, "y1": 30.5, "x2": 310.2, "y2": 478.0}}],
-  "timings": {"preprocess_ms": 1.6, "inference_ms": 40.2, "postprocess_ms": 1.0}
+  "timings": {"wait_ms": 0.0, "preprocess_ms": 1.6, "inference_ms": 40.2, "postprocess_ms": 1.0}
 }
 ```
 
@@ -105,6 +105,44 @@ needs HTTPS when you open it from another device.
 ### `GET /health`
 
 Returns the loaded model and the device it runs on.
+
+### `GET /metrics`
+
+Metrics for Prometheus. See Monitoring below.
+
+## Monitoring
+
+Start the API on port 8000, then start Prometheus and Grafana with Docker:
+
+```powershell
+docker compose up -d
+```
+
+- Grafana dashboard: http://127.0.0.1:3000 (no login needed to look)
+- Prometheus: http://127.0.0.1:9090
+
+The dashboard shows image request time (p50, p95, p99), frames per second by
+source, time per detection stage, skipped live frames, request outcomes and the
+most detected objects. It refreshes every 5 seconds. `docker compose down` stops
+both and keeps the recorded metrics.
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `cv_http_requests_total` | method, path, status | HTTP requests answered |
+| `cv_http_request_duration_seconds` | method, path | Request time |
+| `cv_frames_processed_total` | source | Frames run through the model |
+| `cv_detection_stage_seconds` | stage | Time in wait, preprocess, inference and postprocess |
+| `cv_objects_detected_total` | label | Objects found, counted in every frame |
+| `cv_active_streams` | | Live streams open now |
+| `cv_stream_frames_dropped_total` | | Live frames skipped |
+| `cv_videos_waiting` | | Videos in the queue |
+| `cv_video_jobs_total` | status | Video jobs completed and failed |
+| `cv_model_info` | model, device | Always 1; names the model and device |
+
+To change things in Grafana, sign in as `admin` with the password `admin`, or
+set `GRAFANA_ADMIN_PASSWORD` in `.env`. Both ports are
+only open to this computer. `/metrics` has no login, so don't expose it to the
+internet.
 
 ## Settings
 

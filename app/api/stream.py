@@ -12,6 +12,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect, status
 from fastapi.concurrency import run_in_threadpool
 
+from app import metrics
 from app.api.dependencies import DetectorDep, SettingsDep, StreamSlotsDep
 from app.config import Settings
 from app.schemas import StreamError, StreamResult
@@ -32,6 +33,7 @@ async def _receive_frames(websocket: WebSocket, latest: asyncio.Queue[Frame]) ->
         number += 1
         if latest.full():
             latest.get_nowait()
+            metrics.STREAM_FRAMES_DROPPED.inc()
         latest.put_nowait((number, message.get("bytes")))
 
 
@@ -44,6 +46,7 @@ def _detect(
         raise ImageTooLargeError(f"Frame is larger than {settings.max_upload_mb} MB.")
     image = decode_image(data, settings.max_image_megapixels)
     prediction = detector.predict(image, confidence, iou)
+    metrics.record_prediction("stream", prediction)
     height, width = image.shape[:2]
     return {
         "image_width": width,
@@ -89,6 +92,7 @@ async def stream(
         return
 
     async with slots:
+        metrics.ACTIVE_STREAMS.inc()
         latest: asyncio.Queue[Frame] = asyncio.Queue(maxsize=1)
         tasks = [
             asyncio.create_task(_receive_frames(websocket, latest)),
@@ -109,6 +113,7 @@ async def stream(
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            metrics.ACTIVE_STREAMS.dec()
 
     for task in done:
         error = task.exception()

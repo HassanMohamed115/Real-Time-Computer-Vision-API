@@ -1,6 +1,7 @@
 """YOLO object detector."""
 
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,7 +47,9 @@ class Detector:
 
     def predict(self, image: np.ndarray, confidence: float, iou: float) -> Prediction:
         """Detect objects in a BGR image of shape (height, width, 3)."""
+        started = time.perf_counter()
         with self._lock:
+            waited = time.perf_counter() - started
             # Full precision on purpose: GTX 16-series GPUs give bad FP16 results.
             result = self._model.predict(
                 image,
@@ -76,6 +79,7 @@ class Detector:
         return Prediction(
             detections=detections,
             timings=Timings(
+                wait_ms=round(waited * 1000, 2),
                 preprocess_ms=round(speed["preprocess"], 2),
                 inference_ms=round(speed["inference"], 2),
                 postprocess_ms=round(speed["postprocess"], 2),

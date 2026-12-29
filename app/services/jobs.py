@@ -14,6 +14,10 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 
+import numpy as np
+
+from app import metrics
+from app.schemas import Detection
 from app.services.detector import Detector
 from app.services.video_processor import (
     InvalidVideoError,
@@ -97,6 +101,7 @@ class JobManager:
             if pending >= self._max_pending:
                 raise QueueFullError("Too many videos are waiting. Try again later.")
             self._jobs[job.id] = job
+        metrics.VIDEOS_WAITING.inc()
         self._executor.submit(self._run, job)
         return job
 
@@ -114,7 +119,13 @@ class JobManager:
         with self._lock:
             self._jobs[job_id] = replace(self._jobs[job_id], **changes)
 
+    def _detect(self, frame: np.ndarray, job: Job) -> list[Detection]:
+        prediction = self._detector.predict(frame, job.confidence, job.iou)
+        metrics.record_prediction("video", prediction)
+        return prediction.detections
+
     def _run(self, job: Job) -> None:
+        metrics.VIDEOS_WAITING.dec()
         self._update(job.id, status=JobStatus.PROCESSING)
         try:
             summary = process_video(
@@ -122,9 +133,7 @@ class JobManager:
                 job.result_path,
                 job.info,
                 self.limits,
-                detect=lambda frame: (
-                    self._detector.predict(frame, job.confidence, job.iou).detections
-                ),
+                detect=lambda frame: self._detect(frame, job),
                 on_frame=lambda frames: self._update(job.id, frames_done=frames),
                 should_stop=self._stopping.is_set,
             )
@@ -141,10 +150,12 @@ class JobManager:
                 summary=summary,
                 finished_at=time.monotonic(),
             )
+            metrics.VIDEO_JOBS.labels("completed").inc()
 
     def _fail(self, job: Job, message: str) -> None:
         shutil.rmtree(job.directory, ignore_errors=True)
         self._update(job.id, status=JobStatus.FAILED, error=message, finished_at=time.monotonic())
+        metrics.VIDEO_JOBS.labels("failed").inc()
 
     def _remove_expired(self) -> None:
         cutoff = time.monotonic() - self._ttl_seconds
