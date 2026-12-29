@@ -4,6 +4,7 @@ from fastapi import Depends, Request
 
 from app.config import Settings, get_settings
 from app.services.detector import Detector
+from app.services.jobs import JobManager
 
 
 def get_detector(request: Request) -> Detector:
@@ -11,5 +12,10 @@ def get_detector(request: Request) -> Detector:
     return request.app.state.detector
 
 
+def get_jobs(request: Request) -> JobManager:
+    return request.app.state.jobs
+
+
 DetectorDep = Annotated[Detector, Depends(get_detector)]
+JobsDep = Annotated[JobManager, Depends(get_jobs)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]

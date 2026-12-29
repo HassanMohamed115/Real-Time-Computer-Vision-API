@@ -5,7 +5,7 @@ Object detection over HTTP with YOLO11 and FastAPI.
 ## Status
 
 - [x] Image detection endpoint
-- [ ] Video processing with background jobs
+- [x] Video processing with background jobs
 - [ ] Live streaming over WebSocket
 - [ ] Prometheus and Grafana monitoring
 - [ ] Docker deployment
@@ -51,6 +51,29 @@ curl.exe -F "file=@photo.jpg" "http://127.0.0.1:8000/detect/image?output=image" 
 ```
 
 Files that are too large return 413, and files that aren't a supported image return 415.
+
+### `POST /detect/video`
+
+Upload an MP4, MOV, WebM, MKV or AVI as the form field `file`. It takes the
+same `confidence` and `iou` parameters, and returns a `job_id` straight away
+while the video is processed in the background.
+
+```powershell
+curl.exe -F "file=@clip.mp4" "http://127.0.0.1:8000/detect/video"
+curl.exe "http://127.0.0.1:8000/jobs/JOB_ID"
+curl.exe "http://127.0.0.1:8000/jobs/JOB_ID/result" -o annotated.mp4
+```
+
+- `GET /jobs/{job_id}` returns the status (`queued`, `processing`, `completed`
+  or `failed`), the progress from 0 to 1, and a summary once it completes.
+- `GET /jobs/{job_id}/result` downloads the annotated video as H.264 MP4, with
+  the original sound. It returns 409 until the job completes.
+
+Videos are processed one at a time and up to five more can wait; after that,
+uploads return 503. The default limits are 200 MB and 10 minutes per video.
+
+Jobs are kept in memory and finished videos in a temporary folder. Both are
+removed after an hour, or when the server stops.
 
 ### `GET /health`
 

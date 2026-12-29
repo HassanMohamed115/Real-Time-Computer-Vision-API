@@ -17,7 +17,15 @@ class Settings(BaseSettings):
     iou: float = Field(default=0.7, ge=0.0, le=1.0)
     max_upload_mb: int = Field(default=10, ge=1)
     # Guards against small files that decompress into enormous images.
+    # Applies to video frames too.
     max_image_megapixels: int = Field(default=40, ge=1)
+
+    max_video_mb: int = Field(default=200, ge=1)
+    max_video_seconds: int = Field(default=600, ge=1)
+    # Videos waiting behind the one being processed.
+    max_pending_videos: int = Field(default=5, ge=1)
+    # How long a finished job and its video stay available.
+    job_ttl_minutes: int = Field(default=60, ge=1)
 
     @property
     def max_upload_bytes(self) -> int:
